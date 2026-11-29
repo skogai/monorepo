@@ -167,6 +167,11 @@ projects:
     url: https://github.com/skogai2/skogfleet
     sync: false
     tags: [skogfleet]
+  aldervall-trail-hub:
+    path: repos/aldervall-trail-hub
+    url: https://github.com/aldervall/trail-hub
+    sync: false
+    tags: [aldervall-trail-hub]
 tasks:
   repomix:
     desc: repomix
