@@ -54,3 +54,4 @@ repos/wiki
 .code-review-graph/
 /evaluate
 .agenttrail/
+/.skogai/memory/MEMORY.md

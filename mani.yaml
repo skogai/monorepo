@@ -161,7 +161,7 @@ projects:
     path: repos/skillshare
     url: https://github.com/skogai/skillshare
     sync: false
-    tags: [skogfleet]
+    tags: [skillshare]
   skogfleet:
     path: repos/skogfleet
     url: https://github.com/skogai2/skogfleet
