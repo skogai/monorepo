@@ -3542,3 +3542,22 @@ After it passes, the one-liner for your own shells is `export BW_SESSION="$(bw u
 - Write `/tmp/claude-1000/-home-skogix-dev-skogai-t3-59705fef-7f972aacb38dfa67/0e29dccd-a43f-4473-8a3f-0c392e201146/scratchpad/bw-fnox-try.sh`
 - Bash: `cd /tmp/claude-1000/-home-skogix-dev-skogai-t3-59705fef-7f972aacb38dfa67/0e29dccd-a43f-4473-8a3f-0c392e201146/scratchpad…`
 
+## 2026-11-29 01:35 · turn 4a4dcdcf
+
+**User**
+
+> we should be back to business now
+
+**Assistant**
+
+Yes, we're back. A call through skogmcp just now (`forgejo-get_my_user_info`) went through the hub and returned Forgejo user `claude`.
+
+Two small leftovers from the last check, both yours to decide:
+- **`SKOGAI_GIT_TOKEN` in mise is still the dead token.** Update it or drop it.
+- **`t3code` is still disabled on the hub.** That's fine if you meant it.
+
+**Actions**
+
+- ToolSearch: +skogmcp get_my_user_info
+- mcp__skogmcp__forgejo-get_my_user_info
+
