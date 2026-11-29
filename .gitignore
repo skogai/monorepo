@@ -55,3 +55,4 @@ repos/wiki
 /evaluate
 .agenttrail/
 /.skogai/memory/MEMORY.md
+/scripts/__pycache__
