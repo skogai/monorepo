@@ -172,6 +172,11 @@ projects:
     url: https://github.com/aldervall/trail-hub
     sync: false
     tags: [aldervall-trail-hub]
+  casino:
+    path: repos/casino
+    url: https://github.com/skogai/casino
+    sync: false
+    tags: [casino]
 tasks:
   repomix:
     desc: repomix
