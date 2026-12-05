@@ -1,0 +1,210 @@
+# AGENTS.md
+
+Project guidance for coding agents working in this repository. Read this first, then inspect the code and tests relevant to the task. Keep this file current when commands, architecture, or workflows change.
+
+## Product and stack
+
+Small Hours Games is a real-time multiplayer party game platform. A shared TV or monitor displays the game; players join from phones with a room code. An Android TV app wraps the host experience.
+
+- Node.js 22+, JavaScript ESM, Express 5, and `ws`.
+- Vanilla browser JavaScript and HTML, with shared CSS and Tailwind loaded from a CDN. No frontend build step or framework.
+- Vitest with explicit imports (`describe`, `it`, `expect`); test globals are disabled.
+- Rooms and player identities are in memory. Reconnection tokens support reclaiming a session; there are no persistent user accounts.
+- Prefer small changes, existing patterns, and dependencies justified by a concrete need.
+
+## Start here
+
+```bash
+npm install                    # install dependencies if needed
+npm start                      # server on port 3001, or PORT from environment
+npm run dev                    # server with Node watch mode
+npm test                       # all tests, single run
+npx vitest run tests/engine/quiz.test.js  # one test file
+npm run test:watch             # interactive test watch mode
+curl -fsS http://localhost:3001/health
+```
+
+The server loads `.env` using Node's built-in support. See `.env.example` for example settings. Do not print secrets or assume an integration is configured from an old note.
+
+Before editing, inspect `git status` and the relevant diff. Preserve existing uncommitted work. Do not reset, overwrite, or commit unrelated changes. Report what changed and what was verified, including any checks that could not run.
+
+## Code map
+
+| Location | Responsibility |
+| --- | --- |
+| `src/server.js` | Express/HTTP/WebSocket wiring, startup cache warming, shutdown |
+| `src/transport/http.js` | Health, room API, audio/music routes, static files and page routing |
+| `src/transport/ws-adapter.js` | Connections, dispatch, broadcasts, heartbeat, rate limits, phase timers |
+| `src/transport/handlers/` | Lobby, game lifecycle/actions, chat, and voting handlers |
+| `src/session/manager.js` | Room creation, lookup, and cleanup |
+| `src/session/room.js` | Players, reconnect identity, admin, lobby, scores, game registry and startup |
+| `src/engine/engine.js` | `createGame`, `processAction`, `getView`, `checkEnd` |
+| `games/<category>-<name>/` | Standalone game repo structure (`card-*`, `quiz-*`, `arcade-*`, `dev-*`, plus `_sdk/` and `_template/`): `index.js` (`defineGame(sdk)`), `rules.js`, optional `bot.js`, tests, and `client/` (`phone.js`, `tv.js`, `phone.html`, `style.css`, `lib/`) |
+| `src/games/registry.js`, `client.js`, `sdk.js`, `paths.js`, `visibility.js` | Discover and validate games from `GAMES_DIR` (or `./games`), inject the platform SDK (`src/games/sdk.js`), enforce `/admin` lobby visibility guardrails, and mount their scripts, styles, and phone sections into the pages |
+| `public/js/game-api.js` | The contract between the pages and a game's client code |
+| `src/fetcher/` | Trivia, disk caches, Gemini TTS narration, Deezer/music playlists |
+| `src/notifications/discord.js` | Room-created webhook |
+| `src/pot/` | Pot rooms (play for money): payout math, encrypted Swish-number store (SQLite), room rules |
+| `public/host.html` | Shared display shell: lobby, scoreboard, music, story |
+| `public/player.html` | Phone shell: joining, voting, chat, reconnect |
+| `public/tv.html` | TV room creation and recovery entry point |
+| `public/js/`, `public/css/` | Shared browser helpers, game metadata, audio, styles |
+| `android-tv/` | Android WebView app; read its README before building |
+| `tests/` | Engine, session, transport, integration, fetcher, and frontend tests |
+| `README.md` | Project overview, game catalog, setup and development guide |
+| `public/images/` | Current brand assets |
+
+## Architecture and contracts
+
+The flow is **transport → session → engine**. Game rules and state transitions belong in the engine; network and filesystem work belong outside it. Keep game state and action payloads JSON-compatible. Use event-driven updates; timers feed synthetic actions into the engine rather than adding a polling tick loop.
+
+Game definitions are plain objects, not subclasses:
+
+```js
+export default {
+  setup({ players, config }) { /* return initial state */ },
+  actions: {
+    move(state, { playerId, ...payload }) { /* return { state, events } */ },
+  },
+  view(state, playerId) { /* return the state this viewer may see */ },
+  endIf(state) { /* return null, or the end result such as { winner, scores } */ },
+};
+```
+
+`processAction` returns `{ game, events }`; an action handler returns `{ state, events }`. Preserve immutable state updates. Use `games/_template/` as a small reference, then inspect a game with similar rules.
+
+- Clients connect to `/ws/host/:code` or `/ws/player/:code`.
+- Actions use `{ type: 'GAME_ACTION', action: { type: '<action-name>', ...payload } }`.
+- Treat socket identity as authoritative; inspect existing authorization and validation before adding handlers.
+- Preserve private information in per-player views: hands, answers, and hidden roles must only reach their intended viewers. Host/TV sockets get `getHostView` (`src/transport/host-view.js`): a game's optional `hostView(state)`, or the first player's view minus `my*` and `isMyTurn` and the manifest's `privateKeys`. Name new private fields `my*` or list them in the manifest as `privateKeys`.
+- Keep game scores, session scores, and the shared scoreboard consistent. Inspect the scoreboard tests when changing result shapes.
+- Preserve reconnect, disconnect grace, admin reclaim, and timer cancellation behavior when changing lifecycle code.
+
+## Adding or changing a game
+
+See `games/README.md` and `games/AGENTS.md`.
+
+1. Make a category-prefixed folder `games/<category>-<name>/` (e.g. `games/card-mygame/`), implement the rules using `../_sdk/index.js` (never import from `../../src/` or `../../tests/`), and cover legal moves, invalid moves, private views, and end conditions.
+2. Export `export default function defineGame(sdk) { ... }` from `games/<folder>/index.js`. The server discovers games from `GAMES_DIR` (comma-separated paths if multiple) or `./games`; `hidden: true`, `status: 'dev'`, `dev-*` folders, or `GAMES_DEFAULT_HIDDEN=1` keep in-development games out of the TV lobby until enabled in `/admin`.
+3. Add `client/phone.js`, `client/tv.js` and `client/phone.html` and call `SH.registerGame` (see `public/js/game-api.js`). Do not edit the shell pages for one game. Both screens need usable states and controls.
+4. If the game needs fetched content, use `sdk.content` or prepare it in the session/transport flow. Phase timers go in the manifest as `phases`; see `games/quiz-trivia/`.
+5. Check lobby selection, start, actions, scoring, end, and return to lobby. Update affected integration tests.
+
+## Frontend conventions
+
+Browser helpers are loaded by plain `<script>` tags and expose globals. Check script order and existing helpers before adding another module or dependency. For UI changes, verify the shared display and phone layout, including reconnect and finished-game states when affected.
+
+A lone player can play Gin Rummy and Palace against AI seats: games with `ai` in their manifest, `room.bots` (`bot_N` ids, never in `room.players`, so they get no session score), and `scheduleBotTurn` in `ws-adapter.js`, which plays each AI move after a short pause through the same `applyGameAction` path as people. Keep bot moves legal: `tests/engine/bots.test.js` plays full bot games and fails on any engine error.
+
+Card games use `src/cards/deck.js` on the server and the card-table kit `public/js/table-cards.js` (with `table-cards-phone.js` and `table-cards-tv.js`) + `public/css/table-cards.css` (vector cards, stacks, 2-row rack/fan, tap / swipe-up / drag gestures, hand ordering), shared by phone and TV. The phone hand lifts and enlarges the card under the thumb (press and slide, let go to pick), and a big Palace hand stacks same ranks with a ×N count. Four-colour suits (clubs blue, diamonds orange) are on by default on the TV and a toggle on the phone (`tcSetFourColour`); the A–10 art for them lives in `public/cards/faces-4c/`, made by `node scripts/four-colour-faces.js`. Card sounds are in `public/js/card-sounds.js`, with SVGs and audio under `public/cards/`. Engine suits are `h`, `d`, `c`, `s`; ranks are numeric. Shithead's Ace-high rank 14 maps to the same card image as rank 1. Reuse the renderer and existing audio helpers.
+
+The TV plays music from `music/`: `music/lobby/` is served by `/api/lobby-music` for the lobby and join screen, and `music/quiz-card/` by `/api/game-music` for games with `music: true` in their manifest. Both use `createLobbyMusic` (`public/js/lobby-music.js`, volume, fades, rotation); `setDucked` lowers the game music while the quiz narrator or a game story speaks. Lobby music order, enable/disable toggles, and chunked uploads are managed from `/admin` (`src/music/lobby-store.js`), persisting config in `data/admin/lobby-music.json` and uploaded tracks in `data/music/lobby/` (served at `/music/lobby/uploads/*`), and syncing updates live to TVs via `LOBBY_MUSIC_UPDATED`.
+
+The TV topbar puts on a show for lobby songs that have a beat map: `public/js/topbar-show.js` + `public/css/topbar-show.css`, maps in `public/shows/` keyed by file name in `TBS_SHOWS`. A map lists every beat (songs drift in tempo, so there is no fixed BPM), the drop, and each bar as d/g/b (drop, groove, break). Make one with `python3 scripts/song-beatmap.py <mp3> --drop <seconds>` (needs librosa), then check it by ear. Lobby MP3s need a Xing header (`ffmpeg -i in.mp3 -c copy -write_xing 1 out.mp3`), or browsers report the wrong length and the music fades out early.
+
+Tennis and Runner draw a Three.js stage on the TV (`public/vendor/three/`, loaded on demand by `SH.loadThree`). `public/js/avatars.js` gives them the lobby avatars as SVG, colours and textures (`SH.avatarSvg`, `SH.avatarMeta`, `SH.avatarTexture`); `public/js/avatar-3d.js` (`SH.avatarRig`) builds the avatar a player picked as a 3D character, one build per avatar in `AVATAR_POOL` and per AI persona (a penguin plays as a penguin; `tests/frontend/avatar-rig.test.js` fails when an avatar has no character of its own), and returns the same parts for every one (`group`, `head`, `legL`, `legR`, `armL`, `armR`) so a game animates them alike; `public/js/stage-3d.js` (`SH.stage3d`) gives them the brand palette, canvas textures with the logo, the mark and the logo's cards, pooled sparks and `dispose`. Both must run on an Android TV chip: `SH.stage3d.fit` caps the rendered pixels (about 720p with `?tv=1` or on Android), there are no shadow maps there, materials are Lambert or Basic, everything that spawns during play comes from a pool, and `dispose` frees the WebGL context when the game ends (the last frame stays as a still). Do not put blur or endless CSS animations around the canvas. Use `smallhours-logo.svg` (white wordmark) on dark surfaces; `smallhours-logo-light.svg` has a navy wordmark for light ones. On the TV a game title that starts with "Small Hours" shows the logo in place of those words.
+
+Shared styling lives in `public/css/`; brand images live in `public/images/`.
+
+## Verification
+
+Run focused tests for the behavior changed, then `npm test` for changes spanning shared rules, transport, or lifecycle. Documentation-only edits need path/command checks rather than a server restart.
+
+- `tests/engine/game-harness.js`: `createTestGame`, `act`, `actChain`, `viewFor`, `isOver`, `playUntilEnd`. `act` returns `{ game, events }`; `isOver` returns the end result or `null`.
+- Game tests live next to the game in `games/<id>/`; other tests are under `tests/`.
+- Frontend tests exercise browser code with lightweight test setups. Inspect the affected test's environment; do not assume every frontend test uses JSDOM.
+- For UI changes, report whether browser/phone/TV behavior was actually checked. A passing unit test does not establish visual correctness.
+- `/health` reports status, version, commit, build time, uptime, room count, and player count. `/api/version` returns the same build info for the front-page footer; see `src/version.js`.
+
+## Runtime data and integrations
+
+Preserve `.env`, `data/`, local music, generated APKs, and Android signing keys. `data/` holds runtime caches and is mounted into the container. Inspect fetcher code/tests before changing cache formats or fallback behavior. Quiz plays from easy-only buckets (`data/questions/{category}_easy.json`, filled at startup) and uses the mixed `{category}.json` buckets when they run out.
+
+Pot rooms (`src/pot/`, admin page `/admin/pots`): an admin creates a Quiz or Music Quiz room with a stake; players register a Swish number from their phone and pay in with Swish; the admin ticks off payments and pays out 50/30/15 % (bank share 0–5 %, default 5). Money never passes through the server. Swish numbers live in `data/pot/pot.db`, encrypted with AES-256-GCM (key from `POT_SECRET`, or `data/pot/secret.key` made on first use), looked up by a hash of a random key stored on the phone. Never put a full number in `getState()`, a broadcast or a log: phones see `•• 45` for their own number only, and only `/admin/api/pots` shows full numbers. `POT_SWISH_NUMBER` pre-fills the pay-in number on the admin page. A phone in a pot room sees only the pay step until it has paid; the game starts with the paid players (at least 4) and the rest watch (`isPotSpectator` refuses their moves). With a Swish Handel certificate (`SWISH_CERT_PATH`, `SWISH_CERT_PASSPHRASE`, `SWISH_PAYEE`, `PUBLIC_URL`, optional `SWISH_CA_PATH`, `SWISH_ENV=mss` for the simulator) `src/pot/swish.js` creates real payment requests: the phone switches to Swish and back to `/player/CODE?pot=<id>`, and `/api/swish/callback` plus a status lookup over mutual TLS let the player in. Without it the link only pre-fills the payment and the admin confirms it. Anyone can also open a pot room from the landing page (`POST /api/pots`, `src/transport/pot-routes.js`, rate-limited, at most 30 open): the stakes go to the host's own Swish number, and the host gets a key, once, that runs the room from `/pot/CODE` (`public/pot-host.html`, the same `pots.js` in host mode; the key travels in the link's #fragment and is kept in the host's localStorage; the server keeps only its hash). In those rooms the bank share is the site's: `POT_HOST_BANK_PCT` (default 5) of each pot, which the host pays to `POT_SWISH_NUMBER` after the game and marks paid before a new round; without `POT_SWISH_NUMBER` there is no bank share. Host rooms never use Swish Handel.
+
+Gemini TTS uses `GEMINI_API_KEY`. Room creation can send a Discord webhook when `DISCORD_WEBHOOK_URL` is set. Tests and manual room creation should account for that external effect. Discord payloads must include both `content` and `embeds` so push notifications contain text.
+
+## Deployment
+
+Production runs on `10.10.0.21` (reach it with `ssh root@10.10.0.21`, key auth). The development workstation (`10.10.0.87`, this checkout) has no Docker daemon and is not the production host; confirm the executor/target before applying operational commands.
+
+Production is **image-based**: `/opt/small-hours` on the server holds only `docker-compose.yml`, `.env` and `data/` (no source, no `.git`), and the `small-hours` container (host network, port 3001) runs `ghcr.io/small-hours-games/small-hours:${IMAGE_TAG:-latest}`. `.github/workflows/docker.yml` tests and publishes that image on every push to `main` (and `:dev` from `dev`, run by the separate `small-hours-dev` container in `/opt/smallhours-dev`, port 3002). To deploy completed and verified **application changes**:
+
+1. Push to `main` and wait until the "Docker image" workflow for that commit succeeds (`gh run list --branch main`).
+2. Check live rooms first; restarting interrupts in-memory rooms: `ssh root@10.10.0.21 'docker exec small-hours wget -qO- http://127.0.0.1:3001/health'`.
+3. Pull and restart: `ssh root@10.10.0.21 'cd /opt/small-hours && docker compose pull && docker compose up -d'`.
+4. Wait for the container to report `healthy` and confirm `/health` (or `https://smallhours.se/api/version`) shows the new version and commit.
+
+**Test environment:** https://dev.smallhours.se is the `small-hours-dev` container on the same server (`/opt/smallhours-dev`, image `:dev`, port 3002, its own data volume `small-hours-dev-data`). Use it to try changes on real phones and the TV app (it has HTTPS, so motion sensors work) and to toggle hidden or dev games in `/admin` without touching production data. CI publishes `:dev` on every push to `dev`, but the container does not update itself: `ssh root@10.10.0.21 'cd /opt/smallhours-dev && docker compose pull && docker compose up -d'`, then check `https://dev.smallhours.se/api/version`. Prefer it over a local test server.
+
+The server's disk is shared with every other service on it: if a pull fails with "no space left on device", report it and ask before pruning Docker images or caches.
+
+`docker compose build` only applies to a checkout with source (for example a local test build); it does not deploy anything to production. Every image is also tagged `sha-<7-char commit>` (semver tags only exist for pushed `v*` git tags), so roll back by setting `IMAGE_TAG=sha-<earlier commit>` in the server's `.env`, then `docker compose pull && docker compose up -d`; remove it again to return to `latest`. Documentation-only changes need no deploy. `./update.sh [tag]` expects a Git checkout next to the compose file, which the production directory does not have; inspect it before using it there.
+
+Versioning: `package.json` `version` is the release number shown on the front page and in `/health`; the commit comes from `GIT_SHA` (CI) or the checkout's `.git` refs, which `.dockerignore` keeps for local builds. **Every push of commits raises the version** in that same push: `npm version patch --no-git-tag-version` for fixes, docs and chores, `minor` for features (`major` only when asked). Bump once per push, in the last commit before pushing; it updates `package.json` and `package-lock.json`. The version is shown in the TV/host header and on the front page, so each deploy is identifiable. `.github/workflows/version-check.yml` fails a PR whose version is not higher than `main`'s. Tags are optional: `npm version <level>` (commit plus `vX.Y.Z` tag) and `git push --follow-tags` also publish a semver image; CI fails a tag that does not match `package.json`.
+
+Environment-only changes require container recreation rather than an image rebuild. Read `docker-compose.yml` for the actual mounts, image, and health check. Restarting the server interrupts in-memory rooms.
+
+<!-- trail:start -->
+## Trail — repo context graph
+
+This repo is indexed in `.trail/cache/`: small linked markdown nodes that explain each
+system and carry exact file:line spans, kept in sync with the code through git.
+
+For ANY task here — understanding how something works, finding where code lives,
+or scoping a change — get context from the graph before grepping or opening
+source files. Re-ask freely (it's cheap) and reuse literal identifiers you
+already have (symbol, error string, file name) as the query. New to this repo?
+Run `trail map` first — a token-budgeted orientation (dir clusters, hubs,
+hotspots), no LLM, no key.
+
+- Run `trail ask "<your question>" --source` → ranked nodes with the relevant
+  code spans inlined (each hit's ≤8-line crux by default; `--full` for whole
+  definitions when the crux isn't enough). Match the tool to the task shape:
+  for understanding or editing, the top node IS the answer — cite its
+  `covers:` file:line spans and edit straight from `--source`. For
+  exhaustive tasks ("every occurrence / every caller of this pattern"), ranked
+  results are top-N, not complete — run `trail grep "<literal>"` instead
+  (exhaustive over indexed files, grouped by enclosing symbol), falling back
+  to raw `grep -rn` only for unindexed files.
+- `trail skeleton <file>` → every definition's signature + span, ~10× cheaper
+  than reading the file; use it to skim an API surface.
+- `trail callers <symbol>` gives precomputed, exact edges — who calls this.
+  Add `--direction out` for what it calls, or `--depth N` to walk
+  transitively for the full blast radius. For structural questions, skip
+  ranking and use this directly.
+- Or browse: `.trail/cache/INDEX.md` lists every node; follow the links.
+- Monorepos and folders of multiple repos rank fairly across sub-projects —
+  hits carry `[scope/]` labels naming which one they're from. Narrow with
+  `trail ask "<task>" --in <scope>/` once you know where you're working.
+
+If a returned span is truncated ("+N more lines"), open the file at that exact
+range before finalizing. Only open source files when a node genuinely lacks a
+needed detail, and then at the exact file:line the node points to — never
+re-read whole files.
+
+After big code changes, refresh the graph with `trail build` (deterministic,
+no API key, $0).
+<!-- trail:end -->
+
+## Agent tooling (Claude Code, Antigravity and others)
+
+What works for testing and design here, whichever agent you are. Details and measured numbers are in the Trail learning "Which Claude Code plugins, skills and tools work for Small Hours".
+
+- **Trail Hub workspace:** this repo's workspace is `small-hours`. If your `trail-hub` MCP server defaults to another workspace (Antigravity's is set to `incident-hub` on this machine), pass `workspace: "small-hours"` on every `get_context`, `search_learnings`, `check_diff` and `save_learning` call. Save repo learnings with `trail note` and share them with `trail workspace add`; do not also save them through the hub, which creates duplicates.
+- **Browser checks:** Claude Code uses the Playwright MCP plugin; Antigravity uses its `browse` plugin, or a Node script with `npx playwright`. Patterns that worked: one browser context per player, `?tv=1` plus 4x CPU throttling to approximate a TV, real `DeviceMotionEvent`/`DeviceOrientationEvent` events for phones, Chrome DevTools Protocol `Performance.getMetrics` and tracing with `disabled-by-default-devtools.timeline.invalidationTracking` for performance work. Keep outputs in `.playwright-mcp/` (gitignored). Performance samples of the lobby show swing by up to 20 points; compare several per variant.
+- **Real phones and the TV app:** use https://dev.smallhours.se (HTTPS, so motion sensors work; own data). See Deployment for updating it.
+- **Figma:** the lobby design lives in the Figma file "Small Hours – TV Lobby" (both agents have a Figma plugin). Captured pages ignore CSS zoom, so TV-mode captures are cropped.
+- **QR checks:** `zbarimg` decodes QR codes from screenshots.
+- **Performance skill:** `performance-optimization` (installed for Claude Code, Gemini CLI and Antigravity) fits as a measure, diagnose, fix, verify loop; its pnpm/React commands do not apply. The `web3d-integration-patterns` skill was evaluated and does not fit (React/R3F/GSAP stack, missing resources).
+- **Version bump:** commit helpers do not know that every push raises the version; bump `package.json` and `package-lock.json` yourself (`npm version patch|minor --no-git-tag-version`).
+
+## Project Memory & Brand (Trail Hub)
+
+This repository belongs to workspace `small-hours` on `https://trail.aldervall.se`.
+
+- Before exploring or deciding anything non-trivial, call `get_context` with your task (and optional `files`).
+- Always follow rules returned with `always_follow: true`.
+- Before committing or opening a PR, run `check_diff` with your diff or changed files against the team's learnings and guardrails.
+- When you discover an important architectural decision, root cause, or rule worth remembering across machines, offer to save it with `save_learning` (use `scope: "personal"` for machine-specific preferences).
+- Before creating marketing copy, docs, or slide decks, call `get_brand` and `make_collateral`. You can save or update decks directly via `save_deck`.
