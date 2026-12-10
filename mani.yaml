@@ -177,6 +177,11 @@ projects:
     url: https://github.com/skogai/casino
     sync: false
     tags: [casino]
+  cli:
+    path: repos/cli
+    url: https://github.com/skogai/cli
+    sync: false
+    tags: [cli]
 tasks:
   repomix:
     desc: repomix
