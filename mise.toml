@@ -17,7 +17,7 @@ COUNCIL_PROVIDERS = "claude-cli,codex"
 
 [tools]
 gh = { version = "latest", minimum_release_age = "0s", lazy = true }
-usage = { version = "7.3.0", workflow = "publish-cli.yml" }
+usage = { version = "7.6.0", workflow = "publish-cli.yml" }
 worktrunk = { version = "latest", workflow = "release.yaml" }
 actionlint = "latest"
 hk = "latest"
@@ -29,9 +29,8 @@ jq = "latest"
 yq = "latest"
 mani = "latest"
 code-review-graph = "latest"
-uv = "latest"
 # python 3.14: PyYAML 6.0.3 has no cp315 wheels: on 3.15 code-review-graph can only get a version-only lock
-python = "3.14"
+python = "3.15"
 npm = "latest"
 "npm:agenttrail" = "latest"
 
