@@ -1,0 +1,80 @@
+# Mise marketplace integration 0.0.1. Copy this file into a fresh project.
+min_version = "2026.11.5"
+
+[tools]
+node = "26.13.0"
+
+# Same source revision as the existing Claude marketplace entry.
+# The integration is 0.0.1; the installed upstream harness is 0.24.8.
+[tools."http:aia-harness"]
+version = "0.24.8-1301bad96b22"
+url = "https://codeload.github.com/leandrosilvaferreira/claude-plugins-registry/tar.gz/1301bad96b22a08133122981e0c6f62c187b654f"
+checksum = "sha256:11fe92120d6a78064a932824e23e5cd6f6f0f2057f442780deaddf956c763544"
+format = "tar.gz"
+strip_components = 1
+bin_path = "plugins/aia-harness/bin"
+
+[tasks."market:list"]
+description = "Read the existing registry from the mise-installed archive"
+run = '''
+registry_root="$(mise where http:aia-harness)"
+cat "$registry_root/registry.json"
+'''
+
+[tasks."harness:version"]
+description = "Show the installed upstream harness version"
+run = "harness.mjs version"
+
+[tasks."harness:scan"]
+description = "Read-only project diagnosis, usable from any agent"
+dir = "{{ config_root }}"
+run = "harness.mjs scan . --json"
+
+[tasks."harness:claude:plan"]
+description = "Preview upstream Claude-specific harness artifacts"
+dir = "{{ config_root }}"
+run = "harness.mjs plan . --json"
+
+[tasks."harness:claude:dry-run"]
+description = "Dry-run upstream Claude scaffold application"
+dir = "{{ config_root }}"
+run = "harness.mjs apply . --json"
+
+[tasks."harness:claude:apply"]
+description = "WRITE Claude configuration using upstream merge behavior; review plan first"
+dir = "{{ config_root }}"
+run = "harness.mjs apply . --yes --json"
+
+[tasks."agent:setup"]
+description = "Create minimal AGENTS.md task guidance; refuses existing file"
+dir = "{{ config_root }}"
+run = '''
+set -eu
+set -C
+cat > AGENTS.md <<'INSTRUCTIONS'
+# Project tools
+
+Use `mise run harness:scan` for read-only project diagnosis.
+Use `mise run market:list` to inspect the installed source registry.
+Mise manages the harness and Node versions in mise.toml.
+The harness:claude:* tasks generate Claude-specific configuration, not generic
+agent configuration. Only run harness:claude:apply when explicitly requested.
+INSTRUCTIONS
+'''
+
+[tasks."agent:setup:claude"]
+description = "Create minimal CLAUDE.md task guidance; refuses existing file"
+dir = "{{ config_root }}"
+run = '''
+set -eu
+set -C
+cat > CLAUDE.md <<'INSTRUCTIONS'
+# Project tools
+
+Use `mise run harness:scan` for read-only project diagnosis.
+Use `mise run harness:claude:plan` to preview the proposed harness.
+Use `mise run harness:claude:dry-run` to preview application without writing.
+Only run `mise run harness:claude:apply` after the user requests application.
+Mise manages the harness and Node versions in mise.toml.
+INSTRUCTIONS
+'''

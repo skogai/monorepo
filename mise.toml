@@ -10,9 +10,10 @@ SKOGAI_HELLO_GREETING = "hello from the monorepo root!"
 
 [monorepo]
 # config_roots = ["skogai","skogix"]
-config_roots = ["mise-plugin"]
+config_roots = ["mise-plugin","experiments/marketplace"]
 
 [tools]
+adr-tools = "latest"
 usage = { version = "latest", workflow = "publish-cli.yml" }
 worktrunk = { version = "latest", workflow = "release.yaml" }
 
